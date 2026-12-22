@@ -92,7 +92,7 @@ def word_count(value):
     return len(re.findall(r"\S+", plain))
 
 def fallback_post(now):
-    index = (now.timetuple().tm_yday * 3 + now.hour) % len(FALLBACK_POSTS)
+    index = (now.timetuple().tm_yday * 3 + now.hour * 7 + now.minute) % len(FALLBACK_POSTS)
     post = FALLBACK_POSTS[index]
     count = word_count(post)
     if not 40 <= count <= 70:
