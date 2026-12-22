@@ -192,14 +192,19 @@ def publish():
                 log.warning("Image sources unavailable; publishing the written post without an image: %s", commons_exc)
 
         if image:
-            credit = "الصورة مولدة بالذكاء الاصطناعي" if image.get("source") == "Pollinations AI" else "الصورة: Wikimedia Commons"
-            if image.get("artist"):
-                credit += f" — {image['artist']}"
-            if image.get("license"):
-                credit += f" ({image['license']})"
-            if image.get("url"):
-                credit += f"\nالمصدر: {image['url']}"
-            photo_caption = f"{post}\n\n{credit}"
+            # Do not label AI-generated images in the public post.
+            # Keep attribution only for Wikimedia Commons assets when required.
+            if image.get("source") == "Pollinations AI":
+                photo_caption = post
+            else:
+                credit_parts = []
+                if image.get("artist"):
+                    credit_parts.append(image["artist"])
+                if image.get("license"):
+                    credit_parts.append(f"({image['license']})")
+                if image.get("url"):
+                    credit_parts.append(f"المصدر: {image['url']}")
+                photo_caption = post if not credit_parts else f"{post}\n\n" + " — ".join(credit_parts)
             photo_result = telegram_upload_photo(token, channel, image["path"], photo_caption)
             log.info("Published photo message_id=%s at %s", photo_result.get("message_id"), now.isoformat())
         else:
