@@ -76,9 +76,9 @@ def collect_sources(limit=6):
         try:
             feed = feedparser.parse(url)
             for entry in feed.entries[:3]:
-                title = re.sub(r"\\s+", " ", entry.get("title", "")).strip()
+                title = re.sub(r"\s+", " ", entry.get("title", "")).strip()
                 summary = re.sub(r"<[^>]+>", " ", entry.get("summary", ""))
-                summary = re.sub(r"\\s+", " ", html.unescape(summary)).strip()[:350]
+                summary = re.sub(r"\s+", " ", html.unescape(summary)).strip()[:350]
                 link = entry.get("link", "")
                 if title and link.startswith("http"):
                     items.append({"title": title, "summary": summary, "link": link})
@@ -90,7 +90,7 @@ def collect_sources(limit=6):
 def word_count(value):
     plain = re.sub(r"<[^>]+>", " ", value)
     plain = html.unescape(plain)
-    return len(re.findall(r"\\S+", plain))
+    return len(re.findall(r"\S+", plain))
 
 def fallback_post(now):
     index = (now.timetuple().tm_yday * 3 + now.hour) % len(FALLBACK_POSTS)
