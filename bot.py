@@ -1,3 +1,4 @@
+import base64
 import html
 import logging
 import os
@@ -17,7 +18,6 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("free-biz")
 
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
-POLLINATIONS_IMAGE_API = "https://image.pollinations.ai/prompt/"
 TELEGRAM_API = "https://api.telegram.org"
 
 
@@ -38,29 +38,42 @@ def image_search_term(post):
     return "small business entrepreneurship"
 
 
-def fetch_ai_image(post, destination):
+def fetch_cloudflare_image(post, destination):
+    account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+    api_token = os.getenv("CLOUDFLARE_API_TOKEN")
+    if not account_id or not api_token:
+        raise RuntimeError("Cloudflare credentials are not configured in GitHub Secrets.")
+
     subject = image_search_term(post)
     prompt = (
         f"Professional editorial business photography about {subject}, "
         "realistic modern small business environment, natural cinematic lighting, "
         "premium composition, people if appropriate, no text, no letters, no logos, "
-        "no watermark, square image"
+        "no watermark, square composition"
     )
-    url = POLLINATIONS_IMAGE_API + quote(prompt, safe="")
-    response = requests.get(
-        url,
-        params={"width": 768, "height": 768},
-        headers={"User-Agent": "FreeBizARPublisher/1.0"},
-        timeout=120,
+    endpoint = (
+        f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
+        "/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    )
+    response = requests.post(
+        endpoint,
+        headers={
+            "Authorization": f"Bearer {api_token}",
+            "Content-Type": "application/json",
+        },
+        json={"prompt": prompt, "steps": 4},
+        timeout=180,
     )
     response.raise_for_status()
-    if not response.headers.get("Content-Type", "").startswith("image/"):
-        raise RuntimeError("AI image service did not return an image.")
-    Path(destination).write_bytes(response.content)
-    if Path(destination).stat().st_size < 10_000:
-        raise RuntimeError("AI image response was unexpectedly small.")
-    return {"path": destination, "source": "Pollinations AI"}
-
+    payload = response.json()
+    image_b64 = (payload.get("result") or {}).get("image")
+    if not image_b64:
+        raise RuntimeError(f"Cloudflare AI returned no image: {payload.get('errors')}")
+    image_bytes = base64.b64decode(image_b64, validate=True)
+    if len(image_bytes) < 10_000:
+        raise RuntimeError("Cloudflare AI image response was unexpectedly small.")
+    Path(destination).write_bytes(image_bytes)
+    return {"path": destination, "source": "Cloudflare Workers AI"}
 
 def fetch_commons_image(post, destination):
     term = image_search_term(post)
@@ -143,22 +156,6 @@ def telegram_upload_message(token, channel, text):
     return result["result"]
 
 
-def telegram_upload_audio(token, channel, file_path, caption):
-    url = f"{TELEGRAM_API}/bot{token}/sendAudio"
-    with open(file_path, "rb") as media:
-        response = requests.post(
-            url,
-            data={"chat_id": channel, "caption": caption, "title": "Free Biz AR"},
-            files={"audio": ("free-biz-ar.mp3", media, "audio/mpeg")},
-            timeout=120,
-        )
-    response.raise_for_status()
-    result = response.json()
-    if not result.get("ok"):
-        raise RuntimeError(f"Telegram sendAudio failed: {result}")
-    return result["result"]
-
-
 def publish():
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     channel = os.getenv("TELEGRAM_CHANNEL", "@free_biz_ar")
@@ -174,10 +171,10 @@ def publish():
         image_path = str(Path(tmp) / "post-image.jpg")
         image = None
         try:
-            image = fetch_ai_image(post, image_path)
-            log.info("Generated image using Pollinations AI.")
+            image = fetch_cloudflare_image(post, image_path)
+            log.info("Generated image using Cloudflare Workers AI.")
         except Exception as exc:
-            log.warning("AI image generation failed; trying Wikimedia Commons: %s", exc)
+            log.warning("Cloudflare image generation failed; trying Wikimedia Commons: %s", exc)
             try:
                 image = fetch_commons_image(post, image_path)
             except Exception as commons_exc:
@@ -186,7 +183,7 @@ def publish():
         if image:
             # Do not label AI-generated images in the public post.
             # Keep attribution only for Wikimedia Commons assets when required.
-            if image.get("source") == "Pollinations AI":
+            if image.get("source") == "Cloudflare Workers AI":
                 photo_caption = post
             else:
                 credit_parts = []
