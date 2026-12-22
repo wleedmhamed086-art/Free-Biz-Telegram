@@ -39,7 +39,7 @@ jobs:
       - name: Publish one post with image and Arabic audio
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL: @free_biz_ar
+          TELEGRAM_CHANNEL: "@free_biz_ar"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           TIMEZONE: Africa/Khartoum
