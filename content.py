@@ -28,9 +28,9 @@ def collect_sources(limit=6):
         try:
             feed = feedparser.parse(url)
             for entry in feed.entries[:3]:
-                title = re.sub(r"\\s+", " ", entry.get("title", "")).strip()
+                title = re.sub(r"\s+", " ", entry.get("title", "")).strip()
                 summary = re.sub(r"<[^>]+>", " ", entry.get("summary", ""))
-                summary = re.sub(r"\\s+", " ", html.unescape(summary)).strip()[:350]
+                summary = re.sub(r"\s+", " ", html.unescape(summary)).strip()[:350]
                 link = entry.get("link", "")
                 if title and link.startswith("http"):
                     items.append({"title": title, "summary": summary, "link": link})
@@ -42,14 +42,13 @@ def collect_sources(limit=6):
 def word_count(value):
     plain = re.sub(r"<[^>]+>", " ", value)
     plain = html.unescape(plain)
-    return len(re.findall(r"\\S+", plain))
+    return len(re.findall(r"\S+", plain))
 
 def build_post(client, model, now):
-    # Give practical business skills priority; AI is one category, not the whole channel.
     category_index = (now.timetuple().tm_yday * 3 + now.hour) % len(CATEGORIES)
     category = CATEGORIES[category_index]
     sources = collect_sources()
-    source_text = "\\n".join(
+    source_text = "\n".join(
         f"- {x['title']} | {x['summary']}" for x in sources
     ) or "لا توجد مواد حديثة؛ اكتب درساً تعليمياً دائماً ولا تدّعِ أنه خبر."
 
@@ -76,7 +75,7 @@ def build_post(client, model, now):
     for attempt in range(2):
         prompt = base_prompt
         if attempt:
-            prompt += "\\nأعد الصياغة الآن. النص السابق لم يطابق حد الكلمات. اجعل الناتج بين 40 و70 كلمة فقط."
+            prompt += "\nأعد الصياغة الآن. النص السابق لم يطابق حد الكلمات. اجعل الناتج بين 40 و70 كلمة فقط."
         response = client.chat.completions.create(
             model=model,
             temperature=0.55,
