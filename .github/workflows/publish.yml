@@ -38,10 +38,10 @@ jobs:
         run: pip install -r requirements.txt
       - name: Publish one post with image and Arabic audio
         env:
-          TELEGRAM_BOT_TOKEN: \${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL: \${{ vars.TELEGRAM_CHANNEL }}
-          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
-          OPENAI_MODEL: \${{ vars.OPENAI_MODEL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL: @free_biz_ar
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           TIMEZONE: Africa/Khartoum
           TTS_VOICE: ar-SA-HamedNeural
         run: python bot.py
