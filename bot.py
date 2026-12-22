@@ -4,7 +4,7 @@ import logging
 import os
 import re
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -156,7 +156,7 @@ def telegram_upload_message(token, channel, text):
     return result["result"]
 
 
-def publish():
+def publish_one(now):
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     channel = os.getenv("TELEGRAM_CHANNEL", "@free_biz_ar")
     api_key = os.getenv("OPENAI_API_KEY")
@@ -164,7 +164,6 @@ def publish():
     timezone = os.getenv("TIMEZONE", "Africa/Khartoum")
 
     client = OpenAI(api_key=api_key) if api_key else None
-    now = datetime.now(ZoneInfo(timezone))
     post = build_post(client, model, now)
 
     with tempfile.TemporaryDirectory(prefix="free-biz-") as tmp:
@@ -201,6 +200,18 @@ def publish():
             log.info("Published text-only fallback message_id=%s at %s", message_result.get("message_id"), now.isoformat())
 
 
+
+
+def publish():
+    timezone = os.getenv("TIMEZONE", "Africa/Khartoum")
+    event = os.getenv("GITHUB_EVENT_NAME", "")
+    count = 10 if event == "workflow_dispatch" else 1
+    start = datetime.now(ZoneInfo(timezone))
+    log.info("Starting %s post batch (event=%s).", count, event or "local")
+    for index in range(count):
+        publish_one(start + timedelta(minutes=index))
+        if index < count - 1:
+            log.info("Completed %s/%s posts.", index + 1, count)
 
 
 if __name__ == "__main__":
