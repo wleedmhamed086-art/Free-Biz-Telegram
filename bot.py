@@ -1,3 +1,4 @@
+import asyncio
 import html
 import logging
 import os
@@ -5,8 +6,10 @@ import re
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
+import edge_tts
 import requests
 from openai import OpenAI
 
@@ -16,6 +19,9 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("free-biz")
 
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+POLLINATIONS_IMAGE_API = "https://image.pollinations.ai/prompt/"
+TELEGRAM_API = "https://api.telegram.org"
+
 
 def image_search_term(post):
     p = post.lower()
@@ -32,6 +38,31 @@ def image_search_term(post):
         if any(w in p for w in words):
             return term
     return "small business entrepreneurship"
+
+
+def fetch_ai_image(post, destination):
+    subject = image_search_term(post)
+    prompt = (
+        f"Professional editorial business photography about {subject}, "
+        "realistic modern small business environment, natural cinematic lighting, "
+        "premium composition, people if appropriate, no text, no letters, no logos, "
+        "no watermark, square image"
+    )
+    url = POLLINATIONS_IMAGE_API + quote(prompt, safe="")
+    response = requests.get(
+        url,
+        params={"width": 768, "height": 768},
+        headers={"User-Agent": "FreeBizARPublisher/1.0"},
+        timeout=120,
+    )
+    response.raise_for_status()
+    if not response.headers.get("Content-Type", "").startswith("image/"):
+        raise RuntimeError("AI image service did not return an image.")
+    Path(destination).write_bytes(response.content)
+    if Path(destination).stat().st_size < 10_000:
+        raise RuntimeError("AI image response was unexpectedly small.")
+    return {"path": destination, "source": "Pollinations AI"}
+
 
 def fetch_commons_image(post, destination):
     term = image_search_term(post)
@@ -68,14 +99,30 @@ def fetch_commons_image(post, destination):
             artist = html.unescape(artist).strip()[:120]
             return {
                 "path": destination,
+                "source": "Wikimedia Commons",
                 "url": description_url,
                 "license": license_name[:60],
                 "artist": artist,
             }
     raise RuntimeError(f"No usable Wikimedia Commons image found for: {term}")
 
+
+def clean_for_speech(post):
+    plain = re.sub(r"<[^>]+>", " ", post)
+    plain = html.unescape(plain)
+    plain = re.sub(r"#\S+", " ", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    return plain
+
+
+async def create_speech(text, destination):
+    voice = os.getenv("TTS_VOICE", "ar-SA-HamedNeural")
+    communicate = edge_tts.Communicate(text, voice)
+    await communicate.save(destination)
+
+
 def telegram_upload_photo(token, channel, file_path, caption):
-    url = f"https://api.telegram.org/bot{token}/sendPhoto"
+    url = f"{TELEGRAM_API}/bot{token}/sendPhoto"
     with open(file_path, "rb") as media:
         response = requests.post(
             url,
@@ -89,37 +136,69 @@ def telegram_upload_photo(token, channel, file_path, caption):
         raise RuntimeError(f"Telegram sendPhoto failed: {result}")
     return result["result"]
 
+
+def telegram_upload_audio(token, channel, file_path, caption):
+    url = f"{TELEGRAM_API}/bot{token}/sendAudio"
+    with open(file_path, "rb") as media:
+        response = requests.post(
+            url,
+            data={"chat_id": channel, "caption": caption, "title": "Free Biz AR"},
+            files={"audio": ("free-biz-ar.mp3", media, "audio/mpeg")},
+            timeout=120,
+        )
+    response.raise_for_status()
+    result = response.json()
+    if not result.get("ok"):
+        raise RuntimeError(f"Telegram sendAudio failed: {result}")
+    return result["result"]
+
+
 def publish():
     token = os.environ["TELEGRAM_BOT_TOKEN"]
-    channel = os.environ["TELEGRAM_CHANNEL"]
-    api_key = os.environ["OPENAI_API_KEY"]
+    channel = os.getenv("TELEGRAM_CHANNEL", "@free_biz_ar")
+    api_key = os.getenv("OPENAI_API_KEY")
     model = os.getenv("OPENAI_MODEL") or "gpt-4o-mini"
     timezone = os.getenv("TIMEZONE", "Africa/Khartoum")
 
-    client = OpenAI(api_key=api_key)
+    client = OpenAI(api_key=api_key) if api_key else None
     now = datetime.now(ZoneInfo(timezone))
     post = build_post(client, model, now)
 
     with tempfile.TemporaryDirectory(prefix="free-biz-") as tmp:
-        image = fetch_commons_image(post, str(Path(tmp) / "post-image.jpg"))
+        image_path = str(Path(tmp) / "post-image.jpg")
+        try:
+            image = fetch_ai_image(post, image_path)
+            log.info("Generated image using Pollinations AI.")
+        except Exception as exc:
+            log.warning("AI image generation failed; trying Wikimedia Commons: %s", exc)
+            image = fetch_commons_image(post, image_path)
 
-        credit = "الصورة: Wikimedia Commons"
-        if image["artist"]:
+        credit = "الصورة مولدة بالذكاء الاصطناعي" if image.get("source") == "Pollinations AI" else "الصورة: Wikimedia Commons"
+        if image.get("artist"):
             credit += f" — {image['artist']}"
-        if image["license"]:
+        if image.get("license"):
             credit += f" ({image['license']})"
-        if image["url"]:
-            credit += f"\\nالمصدر: {image['url']}"
-        photo_caption = f"{post}\\n\\n{credit}"
+        if image.get("url"):
+            credit += f"\nالمصدر: {image['url']}"
+        photo_caption = f"{post}\n\n{credit}"
 
-        photo_result = telegram_upload_photo(
-            token, channel, image["path"], photo_caption
-        )
-        log.info(
-            "Published photo message_id=%s at %s",
-            photo_result.get("message_id"),
-            now.isoformat(),
-        )
+        photo_result = telegram_upload_photo(token, channel, image["path"], photo_caption)
+        log.info("Published photo message_id=%s at %s", photo_result.get("message_id"), now.isoformat())
+
+        audio_path = str(Path(tmp) / "post-audio.mp3")
+        try:
+            speech_text = clean_for_speech(post)
+            asyncio.run(create_speech(speech_text, audio_path))
+            if Path(audio_path).is_file() and Path(audio_path).stat().st_size > 1000:
+                audio_result = telegram_upload_audio(
+                    token, channel, audio_path, "استمع إلى ملخص اليوم الصوتي"
+                )
+                log.info("Published Arabic audio message_id=%s", audio_result.get("message_id"))
+            else:
+                log.warning("TTS did not produce a usable audio file.")
+        except Exception:
+            log.exception("Audio generation/upload failed; image post was still published.")
+
 
 if __name__ == "__main__":
     publish()
