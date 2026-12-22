@@ -1,4 +1,3 @@
-import asyncio
 import html
 import logging
 import os
@@ -9,7 +8,6 @@ from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-import edge_tts
 import requests
 from openai import OpenAI
 
@@ -115,10 +113,36 @@ def clean_for_speech(post):
     return plain
 
 
-async def create_speech(text, destination):
-    voice = os.getenv("TTS_VOICE", "ar-SA-HamedNeural")
-    communicate = edge_tts.Communicate(text, voice)
-    await communicate.save(destination)
+def create_speech(text, destination):
+    api_key = os.getenv("ELEVENLABS_API_KEY")
+    if not api_key:
+        raise RuntimeError("ELEVENLABS_API_KEY is not configured; skipping audio.")
+    voice_id = os.getenv("ELEVENLABS_VOICE_ID", "B70WQGGDZ4kBeOHIQffo")
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+    response = requests.post(
+        url,
+        params={"output_format": "mp3_44100_128"},
+        headers={
+            "xi-api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+        },
+        json={
+            "text": text,
+            "model_id": "eleven_multilingual_v2",
+            "voice_settings": {
+                "stability": 0.48,
+                "similarity_boost": 0.78,
+                "style": 0.15,
+                "use_speaker_boost": True,
+            },
+        },
+        timeout=120,
+    )
+    response.raise_for_status()
+    if not response.headers.get("Content-Type", "").startswith("audio/"):
+        raise RuntimeError("ElevenLabs did not return an audio file.")
+    Path(destination).write_bytes(response.content)
 
 
 def telegram_upload_photo(token, channel, file_path, caption):
@@ -214,7 +238,7 @@ def publish():
         audio_path = str(Path(tmp) / "post-audio.mp3")
         try:
             speech_text = clean_for_speech(post)
-            asyncio.run(create_speech(speech_text, audio_path))
+            create_speech(speech_text, audio_path)
             if Path(audio_path).is_file() and Path(audio_path).stat().st_size > 1000:
                 audio_result = telegram_upload_audio(
                     token, channel, audio_path, "استمع إلى ملخص اليوم الصوتي"
