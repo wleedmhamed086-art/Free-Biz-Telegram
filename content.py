@@ -3,7 +3,6 @@ import re
 import html
 import logging
 import feedparser
-from openai import RateLimitError
 
 log = logging.getLogger("free-biz.content")
 
@@ -107,7 +106,7 @@ def build_post(client, model, now):
     category_index = (now.timetuple().tm_yday * 3 + now.hour) % len(CATEGORIES)
     category = CATEGORIES[category_index]
     sources = collect_sources()
-    source_text = "\\n".join(
+    source_text = "\n".join(
         f"- {x['title']} | {x['summary']}" for x in sources
     ) or "لا توجد مواد حديثة؛ اكتب درساً تعليمياً دائماً ولا تدّعِ أنه خبر."
 
@@ -135,7 +134,7 @@ def build_post(client, model, now):
         for attempt in range(2):
             prompt = base_prompt
             if attempt:
-                prompt += "\\nأعد الصياغة الآن. النص السابق لم يطابق حد الكلمات. اجعل الناتج بين 40 و70 كلمة فقط."
+                prompt += "\nأعد الصياغة الآن. النص السابق لم يطابق حد الكلمات. اجعل الناتج بين 40 و70 كلمة فقط."
             response = client.chat.completions.create(
                 model=model,
                 temperature=0.55,
@@ -150,6 +149,6 @@ def build_post(client, model, now):
                 return post
         log.warning("AI response did not meet the word limit; using curated offline post.")
         return fallback_post(now)
-    except RateLimitError as exc:
-        log.warning("OpenAI rate limit or exhausted API credits: %s", exc)
+    except Exception as exc:
+        log.warning("AI generation failed; using curated offline post: %s", exc)
         return fallback_post(now)
