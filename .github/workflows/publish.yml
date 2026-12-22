@@ -33,5 +33,7 @@ jobs:
           TELEGRAM_CHANNEL: "@free_biz_ar"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: B70WQGGDZ4kBeOHIQffo
           TIMEZONE: Africa/Khartoum
         run: python bot.py
