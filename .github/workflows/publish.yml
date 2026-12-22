@@ -33,6 +33,5 @@ jobs:
           TELEGRAM_CHANNEL: "@free_biz_ar"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           TIMEZONE: Africa/Khartoum
         run: python bot.py
