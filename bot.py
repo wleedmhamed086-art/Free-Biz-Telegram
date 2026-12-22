@@ -1,4 +1,3 @@
-import asyncio
 import html
 import logging
 import os
@@ -8,9 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import edge_tts
 import requests
-from mutagen.mp3 import MP3
 from openai import OpenAI
 
 from content import build_post
@@ -19,13 +16,6 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("free-biz")
 
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
-VOICE = os.getenv("TTS_VOICE", "ar-SA-HamedNeural")
-
-def clean_for_speech(value):
-    value = re.sub(r"<[^>]+>", " ", value)
-    value = html.unescape(value)
-    value = re.sub(r"#\S+", "", value)
-    return re.sub(r"\s+", " ", value).strip()
 
 def image_search_term(post):
     p = post.lower()
@@ -63,8 +53,7 @@ def fetch_commons_image(post, destination):
     )
     response.raise_for_status()
     pages = response.json().get("query", {}).get("pages", {})
-    candidates = list(pages.values())
-    for page in candidates:
+    for page in pages.values():
         info = (page.get("imageinfo") or [{}])[0]
         url = info.get("thumburl") or info.get("url")
         if not url:
@@ -85,39 +74,19 @@ def fetch_commons_image(post, destination):
             }
     raise RuntimeError(f"No usable Wikimedia Commons image found for: {term}")
 
-async def create_speech(text, destination):
-    # Measure the generated MP3 and adjust speaking rate to target 20–35 seconds.
-    rates = ["+0%", "-10%", "+10%", "-20%", "+20%"]
-    best = None
-    best_gap = float("inf")
-    for rate in rates:
-        communicate = edge_tts.Communicate(text, VOICE, rate=rate)
-        await communicate.save(destination)
-        duration = MP3(destination).info.length
-        gap = 0 if 20 <= duration <= 35 else min(abs(duration - 20), abs(duration - 35))
-        if gap < best_gap:
-            best, best_gap = (rate, duration), gap
-        if 20 <= duration <= 35:
-            log.info("Audio duration %.1fs at rate %s", duration, rate)
-            return duration
-    raise RuntimeError(
-        f"Audio duration could not be brought into 20–35 seconds; best was "
-        f"{best[1]:.1f}s at {best[0]}."
-    )
-
-def telegram_upload(token, method, channel, file_path, caption, field_name):
-    url = f"https://api.telegram.org/bot{token}/{method}"
+def telegram_upload_photo(token, channel, file_path, caption):
+    url = f"https://api.telegram.org/bot{token}/sendPhoto"
     with open(file_path, "rb") as media:
         response = requests.post(
             url,
             data={"chat_id": channel, "caption": caption},
-            files={field_name: media},
+            files={"photo": media},
             timeout=90,
         )
     response.raise_for_status()
     result = response.json()
     if not result.get("ok"):
-        raise RuntimeError(f"Telegram {method} failed: {result}")
+        raise RuntimeError(f"Telegram sendPhoto failed: {result}")
     return result["result"]
 
 def publish():
@@ -130,14 +99,9 @@ def publish():
     client = OpenAI(api_key=api_key)
     now = datetime.now(ZoneInfo(timezone))
     post = build_post(client, model, now)
-    speech_text = clean_for_speech(post)
-    if not speech_text:
-        raise RuntimeError("Generated post is empty after text cleanup.")
 
     with tempfile.TemporaryDirectory(prefix="free-biz-") as tmp:
         image = fetch_commons_image(post, str(Path(tmp) / "post-image.jpg"))
-        audio_path = str(Path(tmp) / "post-audio.mp3")
-        duration = asyncio.run(create_speech(speech_text, audio_path))
 
         credit = "الصورة: Wikimedia Commons"
         if image["artist"]:
@@ -145,20 +109,15 @@ def publish():
         if image["license"]:
             credit += f" ({image['license']})"
         if image["url"]:
-            credit += f"\nالمصدر: {image['url']}"
-        photo_caption = f"{post}\n\n{credit}"
+            credit += f"\\nالمصدر: {image['url']}"
+        photo_caption = f"{post}\\n\\n{credit}"
 
-        photo_result = telegram_upload(
-            token, "sendPhoto", channel, image["path"], photo_caption, "photo"
-        )
-        audio_caption = f"بودكاست بيزنس ببلاش | {duration:.0f} ثانية"
-        audio_result = telegram_upload(
-            token, "sendAudio", channel, audio_path, audio_caption, "audio"
+        photo_result = telegram_upload_photo(
+            token, channel, image["path"], photo_caption
         )
         log.info(
-            "Published photo message_id=%s and audio message_id=%s at %s",
+            "Published photo message_id=%s at %s",
             photo_result.get("message_id"),
-            audio_result.get("message_id"),
             now.isoformat(),
         )
 
