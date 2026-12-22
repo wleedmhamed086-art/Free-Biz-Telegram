@@ -114,35 +114,69 @@ def clean_for_speech(post):
 
 
 def create_speech(text, destination):
-    api_key = os.getenv("ELEVENLABS_API_KEY")
-    if not api_key:
-        raise RuntimeError("ELEVENLABS_API_KEY is not configured; skipping audio.")
-    voice_id = os.getenv("ELEVENLABS_VOICE_ID", "B70WQGGDZ4kBeOHIQffo")
-    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
-    response = requests.post(
-        url,
-        params={"output_format": "mp3_44100_128"},
-        headers={
-            "xi-api-key": api_key,
-            "Content-Type": "application/json",
-            "Accept": "audio/mpeg",
-        },
-        json={
-            "text": text,
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {
-                "stability": 0.48,
-                "similarity_boost": 0.78,
-                "style": 0.15,
-                "use_speaker_boost": True,
-            },
-        },
-        timeout=120,
+    hf_token = os.getenv("HF_TOKEN")
+    if not hf_token:
+        raise RuntimeError("HF_TOKEN is not configured; skipping SILMA audio.")
+
+    # Official SILMA demo Space. Its UI uses these exact three inputs:
+    # reference audio, reference transcript, and generated Arabic text.
+    from gradio_client import Client, handle_file
+
+    space_id = "silma-ai/silma-tts-v1-demo"
+    reference_audio = (
+        "https://huggingface.co/spaces/silma-ai/silma-tts-v1-demo/"
+        "resolve/main/ar.ref.24k.wav"
     )
-    response.raise_for_status()
-    if not response.headers.get("Content-Type", "").startswith("audio/"):
-        raise RuntimeError("ElevenLabs did not return an audio file.")
-    Path(destination).write_bytes(response.content)
+    reference_text = (
+        "ويدقق النظر في القرآن الكريم وسائر الكتب السماوية "
+        "ويتبع مسالك الرسل العظام عليهم الصلاة والسلام."
+    )
+
+    log.info("Requesting Arabic speech from the official SILMA TTS demo.")
+    client = Client(space_id, token=hf_token)
+    result = client.predict(
+        handle_file(reference_audio),
+        reference_text,
+        text,
+        api_name="/do_inference",
+    )
+
+    # Gradio audio outputs are normally returned as a local cached filepath.
+    # Handle FileData dictionaries and URL outputs as well.
+    candidates = [result]
+    if isinstance(result, (tuple, list)):
+        candidates = list(result)
+
+    audio_source = None
+    for item in candidates:
+        if isinstance(item, dict):
+            audio_source = item.get("path") or item.get("url") or item.get("name")
+        elif isinstance(item, (str, Path)):
+            audio_source = str(item)
+        if audio_source:
+            break
+
+    if not audio_source:
+        raise RuntimeError(f"SILMA returned no audio file: {type(result).__name__}")
+
+    source_path = Path(str(audio_source))
+    if source_path.is_file():
+        Path(destination).write_bytes(source_path.read_bytes())
+    elif str(audio_source).startswith(("http://", "https://")):
+        audio_response = requests.get(
+            str(audio_source),
+            headers={"Authorization": f"Bearer {hf_token}"},
+            timeout=120,
+        )
+        audio_response.raise_for_status()
+        if not audio_response.headers.get("Content-Type", "").startswith("audio/"):
+            raise RuntimeError("SILMA result URL did not return an audio file.")
+        Path(destination).write_bytes(audio_response.content)
+    else:
+        raise RuntimeError("SILMA returned an audio path that could not be accessed.")
+
+    if Path(destination).stat().st_size < 1000:
+        raise RuntimeError("SILMA audio file is empty or unexpectedly small.")
 
 
 def telegram_upload_photo(token, channel, file_path, caption):
