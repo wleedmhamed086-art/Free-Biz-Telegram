@@ -113,72 +113,6 @@ def clean_for_speech(post):
     return plain
 
 
-def create_speech(text, destination):
-    hf_token = os.getenv("HF_TOKEN")
-    if not hf_token:
-        raise RuntimeError("HF_TOKEN is not configured; skipping SILMA audio.")
-
-    # Official SILMA demo Space. Its UI uses these exact three inputs:
-    # reference audio, reference transcript, and generated Arabic text.
-    from gradio_client import Client, handle_file
-
-    space_id = "silma-ai/silma-tts-v1-demo"
-    reference_audio = (
-        "https://huggingface.co/spaces/silma-ai/silma-tts-v1-demo/"
-        "resolve/main/ar.ref.24k.wav"
-    )
-    reference_text = (
-        "ويدقق النظر في القرآن الكريم وسائر الكتب السماوية "
-        "ويتبع مسالك الرسل العظام عليهم الصلاة والسلام."
-    )
-
-    log.info("Requesting Arabic speech from the official SILMA TTS demo.")
-    client = Client(space_id, token=hf_token)
-    result = client.predict(
-        handle_file(reference_audio),
-        reference_text,
-        text,
-        api_name="/do_inference",
-    )
-
-    # Gradio audio outputs are normally returned as a local cached filepath.
-    # Handle FileData dictionaries and URL outputs as well.
-    candidates = [result]
-    if isinstance(result, (tuple, list)):
-        candidates = list(result)
-
-    audio_source = None
-    for item in candidates:
-        if isinstance(item, dict):
-            audio_source = item.get("path") or item.get("url") or item.get("name")
-        elif isinstance(item, (str, Path)):
-            audio_source = str(item)
-        if audio_source:
-            break
-
-    if not audio_source:
-        raise RuntimeError(f"SILMA returned no audio file: {type(result).__name__}")
-
-    source_path = Path(str(audio_source))
-    if source_path.is_file():
-        Path(destination).write_bytes(source_path.read_bytes())
-    elif str(audio_source).startswith(("http://", "https://")):
-        audio_response = requests.get(
-            str(audio_source),
-            headers={"Authorization": f"Bearer {hf_token}"},
-            timeout=120,
-        )
-        audio_response.raise_for_status()
-        if not audio_response.headers.get("Content-Type", "").startswith("audio/"):
-            raise RuntimeError("SILMA result URL did not return an audio file.")
-        Path(destination).write_bytes(audio_response.content)
-    else:
-        raise RuntimeError("SILMA returned an audio path that could not be accessed.")
-
-    if Path(destination).stat().st_size < 1000:
-        raise RuntimeError("SILMA audio file is empty or unexpectedly small.")
-
-
 def telegram_upload_photo(token, channel, file_path, caption):
     url = f"{TELEGRAM_API}/bot{token}/sendPhoto"
     with open(file_path, "rb") as media:
@@ -269,19 +203,7 @@ def publish():
             message_result = telegram_upload_message(token, channel, post)
             log.info("Published text-only fallback message_id=%s at %s", message_result.get("message_id"), now.isoformat())
 
-        audio_path = str(Path(tmp) / "post-audio.mp3")
-        try:
-            speech_text = clean_for_speech(post)
-            create_speech(speech_text, audio_path)
-            if Path(audio_path).is_file() and Path(audio_path).stat().st_size > 1000:
-                audio_result = telegram_upload_audio(
-                    token, channel, audio_path, "استمع إلى ملخص اليوم الصوتي"
-                )
-                log.info("Published Arabic audio message_id=%s", audio_result.get("message_id"))
-            else:
-                log.warning("TTS did not produce a usable audio file.")
-        except Exception:
-            log.exception("Audio generation/upload failed; image post was still published.")
+
 
 
 if __name__ == "__main__":
