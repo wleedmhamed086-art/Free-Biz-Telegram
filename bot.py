@@ -126,7 +126,7 @@ def telegram_upload_photo(token, channel, file_path, caption):
     with open(file_path, "rb") as media:
         response = requests.post(
             url,
-            data={"chat_id": channel, "caption": caption},
+            data={"chat_id": channel, "caption": caption, "parse_mode": "HTML"},
             files={"photo": media},
             timeout=90,
         )
