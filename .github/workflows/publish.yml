@@ -2,17 +2,8 @@ name: Publish to Free Biz AR
 
 on:
   schedule:
-    # 10 daily slots, 08:00–21:30 Sudan time (UTC+2)
-    - cron: "0 6 * * *"
-    - cron: "30 7 * * *"
-    - cron: "0 9 * * *"
-    - cron: "30 10 * * *"
-    - cron: "0 12 * * *"
-    - cron: "30 13 * * *"
-    - cron: "0 15 * * *"
-    - cron: "30 16 * * *"
-    - cron: "0 18 * * *"
-    - cron: "30 19 * * *"
+    # One daily post at 19:00 Sudan time (17:00 UTC)
+    - cron: "0 17 * * *"
   workflow_dispatch:
 
 permissions:
@@ -36,12 +27,11 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Publish one post with image and Arabic audio
+      - name: Publish one post with image
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL: "@free_biz_ar"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           TIMEZONE: Africa/Khartoum
-          TTS_VOICE: ar-SA-HamedNeural
         run: python bot.py
