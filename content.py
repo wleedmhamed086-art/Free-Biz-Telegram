@@ -102,6 +102,8 @@ def fallback_post(now):
     return post
 
 def build_post(client, model, now):
+    if client is None:
+        return fallback_post(now)
     category_index = (now.timetuple().tm_yday * 3 + now.hour) % len(CATEGORIES)
     category = CATEGORIES[category_index]
     sources = collect_sources()
