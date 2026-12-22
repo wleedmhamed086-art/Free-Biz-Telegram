@@ -1,7 +1,11 @@
 import random
 import re
 import html
+import logging
 import feedparser
+from openai import RateLimitError
+
+log = logging.getLogger("free-biz.content")
 
 FEEDS = [
     "https://www.shopify.com/blog.atom",
@@ -22,15 +26,59 @@ CATEGORIES = [
     "استخدام الذكاء الاصطناعي لتوفير وقت أصحاب الأعمال",
 ]
 
+# Curated evergreen posts keep publishing available when the API has no credits.
+FALLBACK_POSTS = [
+    """<b>اختبر فكرتك قبل أن تدفع</b>
+لا تبدأ بشراء البضاعة أو استئجار المكان. تحدث أولاً مع أشخاص يواجهون المشكلة التي تريد حلها، واسألهم كيف يتعاملون معها الآن وما الذي يجعلهم يدفعون مقابل حل أفضل. المجاملة ليست دليلاً على الطلب؛ السلوك والشراء هما الدليل.
+<b>تطبيق اليوم:</b> قابل خمسة عملاء محتملين وسجل إجاباتهم.
+#بيزنس_ببلاش #ريادة_الأعمال""",
+    """<b>لا تبيع للجميع</b>
+عندما تحاول إقناع كل الناس، تصبح رسالتك عامة ولا يشعر أحد أنها موجهة إليه. اختر فئة واضحة، وافهم مشكلتها اليومية، ثم اشرح كيف تساعدها خدمتك أو منتجك بلغة بسيطة. التخصص في البداية يجعل التسويق أسهل ويقلل هدر الميزانية.
+<b>تطبيق اليوم:</b> اكتب وصفاً لعميلك المثالي في سطر واحد.
+#بيزنس_ببلاش #تسويق""",
+    """<b>اسأل قبل أن تعرض</b>
+في البيع، كثرة الكلام لا تعني إقناعاً أكبر. ابدأ بسؤال العميل عن حاجته، وما الذي جربه، وما النتيجة التي يريد الوصول إليها. استمع جيداً ثم اربط عرضك بما قاله فعلاً، ولا تعده بنتيجة لا تستطيع ضمانها.
+<b>تطبيق اليوم:</b> جهز ثلاثة أسئلة تفهم بها احتياج العميل قبل عرض السعر.
+#بيزنس_ببلاش #مبيعات""",
+    """<b>المتابعة تصنع فرص البيع</b>
+بعض العملاء لا يشترون من أول تواصل؛ قد يحتاجون وقتاً أو توضيحاً أو مقارنة. المتابعة المهنية ليست إزعاجاً إذا كانت قصيرة وتضيف فائدة، مثل إجابة عن سؤال أو توضيح خيار مناسب. تجنب الرسائل المتكررة بلا قيمة.
+<b>تطبيق اليوم:</b> تابع مع ثلاثة عملاء سابقين برسالة مفيدة ومحددة.
+#بيزنس_ببلاش #مهارات_البيع""",
+    """<b>احسب الربح الحقيقي</b>
+ارتفاع المبيعات لا يعني أن المشروع يربح. اطرح تكلفة المنتج والتوصيل والتغليف والعمولات والإعلانات والمرتجعات من الإيرادات. إذا تجاهلت المصروفات الصغيرة فقد تبيع كثيراً وتكتشف أن هامش الربح ضعيف.
+<b>تطبيق اليوم:</b> احسب تكلفة طلب واحد كاملة قبل تحديد سعر البيع.
+#بيزنس_ببلاش #إدارة_الأعمال""",
+    """<b>اجعل وصف منتجك يجيب عن الأسئلة</b>
+العميل يريد أن يعرف ماذا سيحصل، ولمن يناسب المنتج، وكيف يستخدمه، وما شروط التوصيل والاستبدال. الصور الجيدة مهمة، لكن الوصف الواضح يقلل التردد والرسائل المتكررة. لا تستخدم وعوداً غير مثبتة.
+<b>تطبيق اليوم:</b> راجع صفحة منتجك وأضف إجابة واضحة عن أكثر ثلاثة أسئلة تتكرر.
+#بيزنس_ببلاش #تجارة_إلكترونية""",
+    """<b>ابدأ خدمة صغيرة قابلة للبيع</b>
+إذا كنت تعمل حراً، لا تعرض عشر خدمات دفعة واحدة. اختر مهارة واحدة تستطيع تنفيذها بجودة، وحدد مخرجات واضحة ومدة تسليم وسعراً مفهوماً. العرض المحدد أسهل على العميل في التقييم والشراء، وأسهل عليك في التطوير.
+<b>تطبيق اليوم:</b> اكتب عرض خدمة واحداً يوضح النتيجة التي تسلمها للعميل.
+#بيزنس_ببلاش #عمل_حر""",
+    """<b>المحتوى الجيد يبدأ بمشكلة</b>
+لا تجعل كل منشوراتك إعلانات مباشرة. قدم إجابة عن سؤال يطرحه عميلك، أو وضح خطأ شائعاً، أو اعرض طريقة عملية لحل مشكلة. عندما يجد الجمهور فائدة متكررة، تزيد الثقة ويصبح عرضك التجاري أكثر قبولاً.
+<b>تطبيق اليوم:</b> اكتب منشوراً يجيب عن سؤال حقيقي سألك إياه عميل.
+#بيزنس_ببلاش #صناعة_المحتوى""",
+    """<b>راقب منافسيك بذكاء</b>
+لا تنسخ المنافس؛ افهم ما الذي يقدمه، ولمن يبيع، وما الأسئلة أو الشكاوى التي تظهر في تقييمات العملاء. قد تجد فرصة في سرعة الرد أو وضوح الضمان أو سهولة الطلب، لا في تخفيض السعر فقط.
+<b>تطبيق اليوم:</b> اقرأ عشرة تقييمات لمنتج منافس واستخرج مشكلة متكررة يمكنك حلها.
+#بيزنس_ببلاش #دراسة_السوق""",
+    """<b>حوّل العميل الراضي إلى توصية</b>
+بعد إتمام الخدمة، اسأل العميل إن كان راضياً وما الذي يمكن تحسينه. إذا كانت تجربته جيدة، اطلب منه تقييماً صادقاً أو ترشيح الخدمة لشخص يحتاجها. لا تشترِ التقييمات ولا تصنع شهادات وهمية؛ الثقة أصل تجاري طويل الأجل.
+<b>تطبيق اليوم:</b> اطلب ملاحظات حقيقية من عميل تعاملت معه مؤخراً.
+#بيزنس_ببلاش #خدمة_العملاء""",
+]
+
 def collect_sources(limit=6):
     items = []
     for url in FEEDS:
         try:
             feed = feedparser.parse(url)
             for entry in feed.entries[:3]:
-                title = re.sub(r"\s+", " ", entry.get("title", "")).strip()
+                title = re.sub(r"\\s+", " ", entry.get("title", "")).strip()
                 summary = re.sub(r"<[^>]+>", " ", entry.get("summary", ""))
-                summary = re.sub(r"\s+", " ", html.unescape(summary)).strip()[:350]
+                summary = re.sub(r"\\s+", " ", html.unescape(summary)).strip()[:350]
                 link = entry.get("link", "")
                 if title and link.startswith("http"):
                     items.append({"title": title, "summary": summary, "link": link})
@@ -42,13 +90,22 @@ def collect_sources(limit=6):
 def word_count(value):
     plain = re.sub(r"<[^>]+>", " ", value)
     plain = html.unescape(plain)
-    return len(re.findall(r"\S+", plain))
+    return len(re.findall(r"\\S+", plain))
+
+def fallback_post(now):
+    index = (now.timetuple().tm_yday * 3 + now.hour) % len(FALLBACK_POSTS)
+    post = FALLBACK_POSTS[index]
+    count = word_count(post)
+    if not 40 <= count <= 70:
+        raise RuntimeError(f"Fallback post has invalid word count: {count}")
+    log.warning("Using curated offline post because OpenAI API is unavailable or out of credits.")
+    return post
 
 def build_post(client, model, now):
     category_index = (now.timetuple().tm_yday * 3 + now.hour) % len(CATEGORIES)
     category = CATEGORIES[category_index]
     sources = collect_sources()
-    source_text = "\n".join(
+    source_text = "\\n".join(
         f"- {x['title']} | {x['summary']}" for x in sources
     ) or "لا توجد مواد حديثة؛ اكتب درساً تعليمياً دائماً ولا تدّعِ أنه خبر."
 
@@ -72,20 +129,25 @@ def build_post(client, model, now):
 - اختم بهاشتاقين كحد أقصى، ويجب أن يتضمنا #بيزنس_ببلاش.
 - لا تضف مقدمة أو شرحاً خارج نص المنشور.
 """
-    for attempt in range(2):
-        prompt = base_prompt
-        if attempt:
-            prompt += "\nأعد الصياغة الآن. النص السابق لم يطابق حد الكلمات. اجعل الناتج بين 40 و70 كلمة فقط."
-        response = client.chat.completions.create(
-            model=model,
-            temperature=0.55,
-            messages=[
-                {"role": "system", "content": "اكتب محتوى أعمال عربي موجزاً وعملياً. التزم بعدد الكلمات حرفياً."},
-                {"role": "user", "content": prompt},
-            ],
-        )
-        post = (response.choices[0].message.content or "").strip()
-        count = word_count(post)
-        if post and 40 <= count <= 70:
-            return post
-    raise RuntimeError(f"Generated post did not meet the 40-70 word limit (last count: {count}).")
+    try:
+        for attempt in range(2):
+            prompt = base_prompt
+            if attempt:
+                prompt += "\\nأعد الصياغة الآن. النص السابق لم يطابق حد الكلمات. اجعل الناتج بين 40 و70 كلمة فقط."
+            response = client.chat.completions.create(
+                model=model,
+                temperature=0.55,
+                messages=[
+                    {"role": "system", "content": "اكتب محتوى أعمال عربي موجزاً وعملياً. التزم بعدد الكلمات حرفياً."},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            post = (response.choices[0].message.content or "").strip()
+            count = word_count(post)
+            if post and 40 <= count <= 70:
+                return post
+        log.warning("AI response did not meet the word limit; using curated offline post.")
+        return fallback_post(now)
+    except RateLimitError as exc:
+        log.warning("OpenAI rate limit or exhausted API credits: %s", exc)
+        return fallback_post(now)
