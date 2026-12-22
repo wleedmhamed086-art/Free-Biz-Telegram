@@ -137,6 +137,20 @@ def telegram_upload_photo(token, channel, file_path, caption):
     return result["result"]
 
 
+def telegram_upload_message(token, channel, text):
+    url = f"{TELEGRAM_API}/bot{token}/sendMessage"
+    response = requests.post(
+        url,
+        data={"chat_id": channel, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
+        timeout=60,
+    )
+    response.raise_for_status()
+    result = response.json()
+    if not result.get("ok"):
+        raise RuntimeError(f"Telegram sendMessage failed: {result}")
+    return result["result"]
+
+
 def telegram_upload_audio(token, channel, file_path, caption):
     url = f"{TELEGRAM_API}/bot{token}/sendAudio"
     with open(file_path, "rb") as media:
@@ -166,24 +180,31 @@ def publish():
 
     with tempfile.TemporaryDirectory(prefix="free-biz-") as tmp:
         image_path = str(Path(tmp) / "post-image.jpg")
+        image = None
         try:
             image = fetch_ai_image(post, image_path)
             log.info("Generated image using Pollinations AI.")
         except Exception as exc:
             log.warning("AI image generation failed; trying Wikimedia Commons: %s", exc)
-            image = fetch_commons_image(post, image_path)
+            try:
+                image = fetch_commons_image(post, image_path)
+            except Exception as commons_exc:
+                log.warning("Image sources unavailable; publishing the written post without an image: %s", commons_exc)
 
-        credit = "الصورة مولدة بالذكاء الاصطناعي" if image.get("source") == "Pollinations AI" else "الصورة: Wikimedia Commons"
-        if image.get("artist"):
-            credit += f" — {image['artist']}"
-        if image.get("license"):
-            credit += f" ({image['license']})"
-        if image.get("url"):
-            credit += f"\nالمصدر: {image['url']}"
-        photo_caption = f"{post}\n\n{credit}"
-
-        photo_result = telegram_upload_photo(token, channel, image["path"], photo_caption)
-        log.info("Published photo message_id=%s at %s", photo_result.get("message_id"), now.isoformat())
+        if image:
+            credit = "الصورة مولدة بالذكاء الاصطناعي" if image.get("source") == "Pollinations AI" else "الصورة: Wikimedia Commons"
+            if image.get("artist"):
+                credit += f" — {image['artist']}"
+            if image.get("license"):
+                credit += f" ({image['license']})"
+            if image.get("url"):
+                credit += f"\nالمصدر: {image['url']}"
+            photo_caption = f"{post}\n\n{credit}"
+            photo_result = telegram_upload_photo(token, channel, image["path"], photo_caption)
+            log.info("Published photo message_id=%s at %s", photo_result.get("message_id"), now.isoformat())
+        else:
+            message_result = telegram_upload_message(token, channel, post)
+            log.info("Published text-only fallback message_id=%s at %s", message_result.get("message_id"), now.isoformat())
 
         audio_path = str(Path(tmp) / "post-audio.mp3")
         try:
