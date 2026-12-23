@@ -3,7 +3,7 @@ name: Publish to Free Biz AR
 on:
   schedule:
     # One daily post at 19:00 Sudan time (17:00 UTC)
-    - cron: "0 17 * * *"
+    - cron: "7 17 * * *"
   workflow_dispatch:
 
 permissions:
